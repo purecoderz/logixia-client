@@ -350,10 +350,28 @@ export function useLiveRoom(sessionId: number = 1) {
       clearTimeout(timer.current);
       timer.current = null;
     }
-    for (const [file, { content, line }] of Object.entries(pending.current)) {
+    const entries = Object.entries(pending.current);
+    if (entries.length === 0) return;
+    pending.current = {};
+    for (const [file, { content, line }] of entries) {
       RoomServices.send("code", { file, content, line });
     }
-    pending.current = {};
+    setFiles((prev) => {
+      let next = prev;
+      for (const [file, { content }] of entries) {
+        if (next[file] !== content) {
+          if (next === prev) next = { ...prev };
+          next[file] = content;
+        }
+      }
+      return next;
+    });
+    setFolders((prev) => {
+      const missing = entries
+        .flatMap(([file]) => folderParents(file))
+        .filter((folder) => !prev.includes(folder));
+      return missing.length ? [...prev, ...new Set(missing)] : prev;
+    });
   };
 
   useEffect(() => {

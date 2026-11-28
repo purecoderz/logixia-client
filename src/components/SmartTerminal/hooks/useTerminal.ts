@@ -13,7 +13,13 @@ import { collectFiles } from "@/features/workspace/utils/exportProject";
 export function useTerminal(
   nodes: FsNode[],
   setNodes: React.Dispatch<React.SetStateAction<FsNode[]>>,
+  onFsChanges?: (
+    changes?: { path: string; content: string }[],
+    deleted?: string[],
+  ) => void,
 ) {
+  const onFsChangesRef = useRef(onFsChanges);
+  onFsChangesRef.current = onFsChanges;
   const [lines, setLines] = useState<TerminalLine[]>([
     { kind: "system", text: "Python 3.12 ready" },
   ]);
@@ -70,6 +76,7 @@ export function useTerminal(
       );
       return next;
     });
+    onFsChangesRef.current?.(changes, deleted);
   };
 
   const submit = () => {

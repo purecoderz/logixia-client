@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
 import { inputClass } from "@/components/ui/formStyles";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { validPythonPath } from "../../taskForm";
+import { validStarterFilePath } from "../../taskForm";
 import { TaskCodeInput } from "./TaskCodeInput";
 
 export function StarterFiles({
@@ -24,9 +24,9 @@ export function StarterFiles({
     : Object.keys(files)[0];
   function add() {
     const name = filename.trim();
-    if (!validPythonPath(name))
+    if (!validStarterFilePath(name))
       return setError(
-        "Use a relative Python path, such as helpers.py or utils/helpers.py.",
+        "Use a relative file path, such as helpers.py, data/input.txt, or config.json.",
       );
     if (Object.hasOwn(files, name))
       return setError("That file already exists.");
@@ -39,8 +39,8 @@ export function StarterFiles({
     <div className="space-y-4">
       <p className="text-sm text-muted">
         Students receive these files as their starting project. main.py is
-        always the entry point. Additional Python files can be imported
-        normally.
+        always the entry point. Additional Python modules and helper files
+        (.txt, .json, .csv, etc.) can be imported or read normally.
       </p>
       <div
         className="flex flex-wrap gap-2"
@@ -79,6 +79,7 @@ export function StarterFiles({
           <TaskCodeInput
             id="starter-code"
             label={`Starter code for ${active}`}
+            filename={active}
             value={files[active]}
             onChange={(value) => onChange({ ...files, [active]: value })}
             disabled={disabled}
@@ -103,7 +104,7 @@ export function StarterFiles({
                 }
               }}
               className={inputClass}
-              placeholder="helpers.py"
+              placeholder="helpers.py or data/input.txt"
             />
           </Field>
         </div>

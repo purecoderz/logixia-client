@@ -56,8 +56,10 @@ export const emptyTask = (): CodeTaskInput => ({
 export const wordsFrom = (value: string) => [
   ...new Set(value.split(/[\s,]+/).filter(Boolean)),
 ];
-export const validPythonPath = (value: string) =>
-  /^(?:[A-Za-z_]\w*\/)*[A-Za-z_]\w*\.py$/.test(value);
+export const validStarterFilePath = (value: string) =>
+  /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9][A-Za-z0-9._-]*\.[A-Za-z0-9]+$/.test(
+    value,
+  ) && !value.includes("..");
 
 export function validateTask(task: CodeTaskInput): TaskProblem[] {
   const errors: TaskProblem[] = [];
@@ -70,11 +72,11 @@ export function validateTask(task: CodeTaskInput): TaskProblem[] {
   if (!Object.hasOwn(task.starter_files, "main.py"))
     add("files", "starter-code", "The project must include main.py.");
   for (const name of Object.keys(task.starter_files))
-    if (!validPythonPath(name))
+    if (!validStarterFilePath(name))
       add(
         "files",
         "starter-code",
-        `Invalid Python file path: ${name}. Use relative paths such as helpers.py or utils/helpers.py.`,
+        `Invalid file path: ${name}. Use relative paths such as helpers.py, data/input.txt, or config.json.`,
       );
   for (const word of [
     ...task.tests.required_words,

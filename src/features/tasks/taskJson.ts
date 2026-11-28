@@ -115,7 +115,7 @@ export function parseTaskJson(
     Object.values(raw.starter_files).some((code) => typeof code !== "string")
   )
     return fail(
-      "starter_files must map relative Python file paths to source strings.",
+      "starter_files must map relative file paths to file content strings.",
     );
   const defaults = emptyTask().tests;
   const rules = raw.tests === undefined ? {} : raw.tests;

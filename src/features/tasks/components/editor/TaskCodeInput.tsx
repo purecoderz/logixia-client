@@ -1,8 +1,15 @@
 import { useMemo } from "react";
 import CodeMirror from "@uiw/react-codemirror";
-import { python } from "@codemirror/lang-python";
 import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
+import { LANGUAGE_EXTENSIONS } from "@/components/CodeEditor/utils/languages";
+import { getLanguage } from "@/features/workspace/utils/language";
 import { useTheme } from "@/features/theme/ThemeProvider";
+
+const BASIC_SETUP = {
+  lineNumbers: true,
+  foldGutter: true,
+  highlightActiveLine: true,
+};
 
 /** Authoring only: code is sent to the backend and never executed by this control. */
 export function TaskCodeInput({
@@ -11,15 +18,21 @@ export function TaskCodeInput({
   value,
   onChange,
   disabled = false,
+  filename = "main.py",
 }: {
   id: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  filename?: string;
 }) {
   const { theme } = useTheme();
-  const extensions = useMemo(() => [python()], []);
+  const language = getLanguage(filename);
+  const extensions = useMemo(() => {
+    const ext = LANGUAGE_EXTENSIONS[language];
+    return Array.isArray(ext) ? ext : [ext];
+  }, [language]);
   return (
     <div
       id={id}
@@ -34,11 +47,7 @@ export function TaskCodeInput({
         height="320px"
         readOnly={disabled}
         aria-label={label}
-        basicSetup={{
-          lineNumbers: true,
-          foldGutter: true,
-          highlightActiveLine: true,
-        }}
+        basicSetup={BASIC_SETUP}
       />
     </div>
   );

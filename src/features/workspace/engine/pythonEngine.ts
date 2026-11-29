@@ -1,14 +1,17 @@
+export interface FsSyncPayload {
+  changes?: { path: string; content: string }[];
+  deleted?: string[];
+  addedFolders?: string[];
+  deletedFolders?: string[];
+}
+
 export type EngineEvent =
   | { type: "ready" }
   | { type: "stdout"; text: string }
   | { type: "stderr"; text: string }
-  | {
-      type: "done";
-      changes?: { path: string; content: string }[];
-      deleted?: string[];
-    }
+  | ({ type: "done" } & FsSyncPayload)
   | { type: "input-request"; prompt: string }
-  | { type: "error"; text: string };
+  | ({ type: "error"; text: string } & FsSyncPayload);
 
 export function createPythonEngine(onEvent: (event: EngineEvent) => void) {
   if (typeof SharedArrayBuffer === "undefined") {
@@ -40,8 +43,12 @@ export function createPythonEngine(onEvent: (event: EngineEvent) => void) {
   worker.postMessage({ type: "init", sab });
 
   return {
-    run(files: { path: string; content: string }[], entry: string) {
-      worker.postMessage({ type: "run", files, entry });
+    run(
+      files: { path: string; content: string }[],
+      entry: string,
+      folders: string[] = [],
+    ) {
+      worker.postMessage({ type: "run", files, entry, folders });
     },
     stop() {
       worker.terminate();

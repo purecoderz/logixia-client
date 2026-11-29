@@ -53,10 +53,19 @@ self.onmessage = async (e) => {
 
   if (e.data.type === "run") {
     try {
-      const { files, entry } = e.data;
+      const {
+        files,
+        entry,
+        folders = [],
+      }: {
+        files: { path: string; content: string }[];
+        entry: string;
+        folders?: string[];
+      } = e.data;
       const root = "/project";
 
-      // wipe everything left over from earlier runs
+      // Move out of /project before wiping so rmdir never hits EBUSY on a subfolder cwd
+      pyodide.FS.chdir("/");
       pyodide.FS.mkdirTree(root);
       removeTree(root);
 
@@ -67,8 +76,13 @@ for _name, _mod in list(sys.modules.items()):
     _f = getattr(_mod, "__file__", None)
     if _f and _f.startswith("/project"):
         del sys.modules[_name]
+sys.path[:] = [_p for _p in sys.path if not _p.startswith("/project")]
 importlib.invalidate_caches()
 `);
+
+      for (const folder of folders) {
+        if (folder) pyodide.FS.mkdirTree(`${root}/${folder}`);
+      }
 
       for (const f of files) {
         const full = `${root}/${f.path}`;
@@ -76,8 +90,13 @@ importlib.invalidate_caches()
         pyodide.FS.writeFile(full, f.content);
       }
 
-      pyodide.FS.chdir(root);
-      pyodide.globals.set("_entry", `${root}/${entry}`);
+      const fullEntry = `${root}/${entry}`;
+      const entryDir = fullEntry.slice(0, fullEntry.lastIndexOf("/")) || root;
+      pyodide.FS.mkdirTree(entryDir);
+      // Set working directory to the entry script's directory so relative open(),
+      // pathlib.Path, and os.listdir() resolve alongside the script being run.
+      pyodide.FS.chdir(entryDir);
+      pyodide.globals.set("_entry", fullEntry);
 
       const failure = await pyodide.runPythonAsync(`
 import runpy, os, sys, traceback
@@ -110,21 +129,53 @@ except BaseException as e:
 _failure
 `);
 
+      pyodide.FS.chdir("/");
+
+      const beforeFiles = new Map<string, string>(
+        files.map((f) => [f.path, f.content]),
+      );
+      const beforeFolders = new Set<string>(folders.filter(Boolean));
+      for (const f of files) {
+        const parts = f.path.split("/").slice(0, -1);
+        for (let i = 1; i <= parts.length; i++) {
+          beforeFolders.add(parts.slice(0, i).join("/"));
+        }
+      }
+
+      const after = readTree(root);
+      const afterFilePaths = new Set(after.files.map((f) => f.path));
+      const afterFolderPaths = new Set(after.folders);
+
+      const changes = after.files.filter(
+        (f) => beforeFiles.get(f.path) !== f.content,
+      );
+      const deleted = [...beforeFiles.keys()].filter(
+        (p) => !afterFilePaths.has(p),
+      );
+      const addedFolders = after.folders.filter((p) => !beforeFolders.has(p));
+      const deletedFolders = [...beforeFolders].filter(
+        (p) => !afterFolderPaths.has(p),
+      );
+
       if (failure) {
-        self.postMessage({ type: "error", text: failure });
+        self.postMessage({
+          type: "error",
+          text: failure,
+          changes,
+          deleted,
+          addedFolders,
+          deletedFolders,
+        });
         return;
       }
 
-      const before = new Map<string, string>(
-        files.map((f: any) => [f.path, f.content]),
-      );
-      const after = readTree(root);
-      const afterPaths = new Set(after.map((f) => f.path));
-
-      const changes = after.filter((f) => before.get(f.path) !== f.content);
-      const deleted = [...before.keys()].filter((p) => !afterPaths.has(p));
-
-      self.postMessage({ type: "done", changes, deleted });
+      self.postMessage({
+        type: "done",
+        changes,
+        deleted,
+        addedFolders,
+        deletedFolders,
+      });
     } catch (err) {
       self.postMessage({ type: "error", text: String(err) });
     }
@@ -133,24 +184,35 @@ _failure
   function readTree(
     dir: string,
     base = "",
-  ): { path: string; content: string }[] {
-    const result: { path: string; content: string }[] = [];
+  ): {
+    files: { path: string; content: string }[];
+    folders: string[];
+  } {
+    const outFiles: { path: string; content: string }[] = [];
+    const outFolders: string[] = [];
     for (const name of pyodide.FS.readdir(dir)) {
       if (name === "." || name === "..") continue;
       const full = `${dir}/${name}`;
       const rel = base ? `${base}/${name}` : name;
-      const stat = pyodide.FS.stat(full);
+      const stat = pyodide.FS.lstat(full);
       if (pyodide.FS.isDir(stat.mode)) {
         if (name === "__pycache__") continue;
-        result.push(...readTree(full, rel));
-      } else {
-        result.push({
-          path: rel,
-          content: pyodide.FS.readFile(full, { encoding: "utf8" }),
-        });
+        outFolders.push(rel);
+        const sub = readTree(full, rel);
+        outFiles.push(...sub.files);
+        outFolders.push(...sub.folders);
+      } else if (pyodide.FS.isFile(stat.mode)) {
+        try {
+          outFiles.push({
+            path: rel,
+            content: pyodide.FS.readFile(full, { encoding: "utf8" }),
+          });
+        } catch {
+          /* Skip unreadable non-UTF8 special files */
+        }
       }
     }
-    return result;
+    return { files: outFiles, folders: outFolders };
   }
 
   function removeTree(path: string) {

@@ -8,7 +8,10 @@ import {
   PYTHON_EXECUTION_LIMITS,
   pythonLimitMessage,
 } from "@/features/workspace/engine/executionLimits";
-import { collectFiles } from "@/features/workspace/utils/exportProject";
+import {
+  collectFiles,
+  collectFolders,
+} from "@/features/workspace/utils/exportProject";
 
 export function useTerminal(
   nodes: FsNode[],
@@ -16,6 +19,8 @@ export function useTerminal(
   onFsChanges?: (
     changes?: { path: string; content: string }[],
     deleted?: string[],
+    addedFolders?: string[],
+    deletedFolders?: string[],
   ) => void,
 ) {
   const onFsChangesRef = useRef(onFsChanges);
@@ -58,25 +63,45 @@ export function useTerminal(
     armRunTimer();
   };
 
-  // apply files created or changed by Python back into the Explorer tree
+  // apply files and folders created, modified, or deleted by Python back into the Explorer tree
   const applyChanges = (
     changes?: { path: string; content: string }[],
     deleted?: string[],
+    addedFolders?: string[],
+    deletedFolders?: string[],
   ) => {
-    if (!changes?.length && !deleted?.length) return;
+    if (
+      !changes?.length &&
+      !deleted?.length &&
+      !addedFolders?.length &&
+      !deletedFolders?.length
+    )
+      return;
+
+    const sortedFolders = [...(addedFolders ?? [])].sort(
+      (a, b) => a.split("/").length - b.split("/").length,
+    );
 
     setNodes((prev) => {
-      let next = (changes ?? []).reduce(
-        (acc, f) => FileManagement.upsertByPath(acc, f.path, f.content),
+      let next = sortedFolders.reduce(
+        (acc, folder) => FileManagement.ensureFolderPath(acc, folder),
         prev,
+      );
+      next = (changes ?? []).reduce(
+        (acc, f) => FileManagement.upsertByPath(acc, f.path, f.content),
+        next,
       );
       next = (deleted ?? []).reduce(
         (acc, p) => FileManagement.removeByPath(acc, p),
         next,
       );
+      next = (deletedFolders ?? []).reduce(
+        (acc, p) => FileManagement.removeByPath(acc, p),
+        next,
+      );
       return next;
     });
-    onFsChangesRef.current?.(changes, deleted);
+    onFsChangesRef.current?.(changes, deleted, sortedFolders, deletedFolders);
   };
 
   const submit = () => {
@@ -144,6 +169,7 @@ export function useTerminal(
             engineRef.current?.run(
               collectFiles(nodesRef.current),
               pendingRef.current,
+              collectFolders(nodesRef.current),
             );
             pendingRef.current = null;
           }
@@ -165,13 +191,24 @@ export function useTerminal(
         case "error":
           clearRunTimer();
           pendingRef.current = null;
+          applyChanges(
+            event.changes,
+            event.deleted,
+            event.addedFolders,
+            event.deletedFolders,
+          );
           push({ kind: "stderr", text: event.text });
           setPrompt(null);
           setIsRunning(false);
           break;
         case "done":
           clearRunTimer();
-          applyChanges(event.changes, event.deleted);
+          applyChanges(
+            event.changes,
+            event.deleted,
+            event.addedFolders,
+            event.deletedFolders,
+          );
           setPrompt(null);
           setIsRunning(false);
           break;
@@ -207,7 +244,11 @@ export function useTerminal(
     setIsRunning(true);
     if (ready) {
       beginExecution();
-      engineRef.current?.run(collectFiles(nodesRef.current), path);
+      engineRef.current?.run(
+        collectFiles(nodesRef.current),
+        path,
+        collectFolders(nodesRef.current),
+      );
     } else {
       pendingRef.current = path;
       push({ kind: "system", text: "Loading Python runtime..." });

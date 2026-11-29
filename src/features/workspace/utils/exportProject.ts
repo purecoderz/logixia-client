@@ -38,3 +38,9 @@ export function collectFiles(nodes: FsNode[]) {
     .filter((n) => n.type === "file")
     .map((n) => ({ path: getPath(nodes, n), content: n.content ?? "" }));
 }
+
+export function collectFolders(nodes: FsNode[]) {
+  return nodes
+    .filter((n) => n.type === "folder")
+    .map((n) => getPath(nodes, n));
+}

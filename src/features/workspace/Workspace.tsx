@@ -227,15 +227,22 @@ function WorkspaceContent({
     setLiveNodes,
   } = useWorkspace(storageKey, live ? "memory" : storageMode, starterFiles);
 
-  const terminal = useTerminal(nodes, setNodes, (changes, deleted) => {
-    if (!live || readOnly) return;
-    for (const file of changes ?? []) {
-      sendFiles?.(file.path, file.content);
-    }
-    for (const path of deleted ?? []) {
-      sendDelete?.(path);
-    }
-  });
+  const terminal = useTerminal(
+    nodes,
+    setNodes,
+    (changes, deleted, addedFolders, deletedFolders) => {
+      if (!live || readOnly) return;
+      for (const folder of addedFolders ?? []) {
+        sendFolder?.(folder);
+      }
+      for (const file of changes ?? []) {
+        sendFiles?.(file.path, file.content);
+      }
+      for (const path of [...(deleted ?? []), ...(deletedFolders ?? [])]) {
+        sendDelete?.(path);
+      }
+    },
+  );
   const runtime = terminal.isRunning
     ? "running"
     : terminal.ready

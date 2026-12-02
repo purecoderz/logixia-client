@@ -90,6 +90,37 @@ importlib.invalidate_caches()
         pyodide.FS.writeFile(full, f.content);
       }
 
+      // Auto-load Pyodide packages (e.g. requests, numpy, etc.) imported across .py files
+      const pythonSources = files
+        .filter((f) => f.path.endsWith(".py"))
+        .map((f) => f.content)
+        .join("\n\n");
+      if (pythonSources.trim()) {
+        let loadingAnnounced = false;
+        try {
+          await pyodide.loadPackagesFromImports(pythonSources, {
+            messageCallback: (msg) => {
+              if (msg.startsWith("Loading ")) {
+                loadingAnnounced = true;
+                self.postMessage({ type: "package-loading", text: `${msg}...` });
+              }
+            },
+            errorCallback: () => {
+              /* Suppress noisy internal warnings */
+            },
+          });
+        } catch (pkgErr) {
+          self.postMessage({
+            type: "error",
+            text: `Failed to download Python package: ${pkgErr instanceof Error ? pkgErr.message : String(pkgErr)}`,
+          });
+          return;
+        }
+        if (loadingAnnounced) {
+          self.postMessage({ type: "package-loaded" });
+        }
+      }
+
       const fullEntry = `${root}/${entry}`;
       const entryDir = fullEntry.slice(0, fullEntry.lastIndexOf("/")) || root;
       pyodide.FS.mkdirTree(entryDir);

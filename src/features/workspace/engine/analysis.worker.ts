@@ -51,6 +51,9 @@ def hover(code, line, col):
 `);
 
   self.postMessage({ type: "ready" });
+
+  // Preload requests in the background for editor autocomplete & hover docstrings
+  void pyodide.loadPackage("requests").catch(() => {});
 }
 
 self.onmessage = (e) => {

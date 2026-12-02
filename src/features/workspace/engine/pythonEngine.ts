@@ -9,6 +9,8 @@ export type EngineEvent =
   | { type: "ready" }
   | { type: "stdout"; text: string }
   | { type: "stderr"; text: string }
+  | { type: "package-loading"; text: string }
+  | { type: "package-loaded" }
   | ({ type: "done" } & FsSyncPayload)
   | { type: "input-request"; prompt: string }
   | ({ type: "error"; text: string } & FsSyncPayload);

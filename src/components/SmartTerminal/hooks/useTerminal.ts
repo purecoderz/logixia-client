@@ -51,11 +51,11 @@ export function useTerminal(
     runTimerRef.current = null;
   };
 
-  const armRunTimer = () => {
+  const armRunTimer = (ms: number = PYTHON_EXECUTION_LIMITS.timeoutMs) => {
     clearRunTimer();
     runTimerRef.current = setTimeout(() => {
       terminateExecution(pythonLimitMessage.timeout, "stderr");
-    }, PYTHON_EXECUTION_LIMITS.timeoutMs);
+    }, ms);
   };
 
   const beginExecution = () => {
@@ -183,6 +183,14 @@ export function useTerminal(
             break;
           }
           push({ kind: "stdout", text: event.text });
+          break;
+        case "package-loading":
+          // Give package downloads up to 60s before resetting to the 10s execution limit
+          armRunTimer(60_000);
+          push({ kind: "system", text: event.text });
+          break;
+        case "package-loaded":
+          armRunTimer();
           break;
         case "input-request":
           clearRunTimer();

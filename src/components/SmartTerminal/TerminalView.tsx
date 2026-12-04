@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Eraser, Play, Square } from "lucide-react";
+import { Check, Copy, Eraser, Play, RotateCw, Square } from "lucide-react";
 
 export type TerminalLine = {
   kind: "command" | "stdout" | "stderr" | "system";
@@ -13,6 +13,12 @@ export const COLORS: Record<TerminalLine["kind"], string> = {
   system: "text-muted",
 };
 
+const PREFIXED_CMD_RE = /^\([^)]+\) \$ /;
+
+export function formatCommandLine(text: string): string {
+  return PREFIXED_CMD_RE.test(text) ? text : `$ ${text}`;
+}
+
 type TerminalViewProps = {
   lines: TerminalLine[];
   input: string;
@@ -24,6 +30,9 @@ type TerminalViewProps = {
   onStop?: () => void;
   onNavigate: (direction: "up" | "down") => void;
   prompts?: string | null;
+  promptPrefix?: string | null;
+  runtimeReady?: boolean;
+  onReload?: () => void;
   onComplete: () => void;
   onClear: () => void;
 };
@@ -38,6 +47,9 @@ export function TerminalView({
   onRun,
   onStop,
   prompts,
+  promptPrefix = null,
+  runtimeReady = true,
+  onReload,
   onComplete,
   onClear,
   onNavigate,
@@ -48,7 +60,7 @@ export function TerminalView({
 
   const copyOutput = async () => {
     const text = lines
-      .map((l) => (l.kind === "command" ? `$ ${l.text}` : l.text))
+      .map((l) => (l.kind === "command" ? formatCommandLine(l.text) : l.text))
       .join("\n");
     try {
       await navigator.clipboard.writeText(text);
@@ -82,6 +94,24 @@ export function TerminalView({
         </span>
 
         <div className="relative z-10 flex items-center gap-2">
+          {onReload && (
+            <button
+              type="button"
+              onClick={onReload}
+              title={
+                runtimeReady
+                  ? "Reload Python runtime"
+                  : "Reloading Python runtime..."
+              }
+              aria-label="Reload Python runtime"
+              className="p-1.5 rounded-md text-muted hover:bg-hover hover:text-body transition-colors"
+            >
+              <RotateCw
+                size={14}
+                className={!runtimeReady ? "animate-spin text-accent" : undefined}
+              />
+            </button>
+          )}
           <button
             onClick={onClear}
             disabled={lines.length === 0}
@@ -138,7 +168,9 @@ export function TerminalView({
             key={i}
             className={`whitespace-pre-wrap break-words ${COLORS[line.kind]}`}
           >
-            {line.kind === "command" ? `$ ${line.text}` : line.text}
+            {line.kind === "command"
+              ? formatCommandLine(line.text)
+              : line.text}
           </div>
         ))}
 
@@ -149,7 +181,11 @@ export function TerminalView({
               prompts === null ? "text-accent" : "text-foreground"
             }`}
           >
-            {prompts === null ? "$" : prompts}
+            {prompts === null
+              ? promptPrefix
+                ? `${promptPrefix} $`
+                : "$"
+              : prompts}
           </span>
 
           <input

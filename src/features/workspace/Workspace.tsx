@@ -576,6 +576,9 @@ function WorkspaceContent({
         runDisabled={runDisabled}
         onStop={terminal.stop}
         prompts={terminal.prompt}
+        promptPrefix={terminal.promptPrefix}
+        runtimeReady={terminal.ready}
+        onReload={terminal.reload}
         onRun={() => {
           const path = activeFile ? getPath(nodes, activeFile) : null;
           if (

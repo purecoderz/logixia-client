@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { TerminalLine } from "../TerminalView";
-import { commands } from "../utils/terminalCommands";
+import { dispatchTerminalCommand } from "../utils/terminalCommands";
 import { completeInput } from "../utils/autoTerminalComplete";
+import {
+  formatPipFreeze,
+  formatPipTable,
+  type ParsedPipCommand,
+} from "../utils/pipCommand";
+import {
+  formatPromptPrefix,
+  INITIAL_VENV_STATE,
+  type VenvState,
+} from "../utils/venv";
 import { FileManagement, type FsNode } from "@/features/workspace/utils/File";
 import { createPythonEngine } from "@/features/workspace/engine/pythonEngine";
 import {
@@ -34,14 +44,25 @@ export function useTerminal(
 
   const [isRunning, setIsRunning] = useState(false);
   const [ready, setReady] = useState(false);
+  const [venv, setVenv] = useState<VenvState>(INITIAL_VENV_STATE);
   const engineRef = useRef<ReturnType<typeof createPythonEngine> | null>(null);
   const pendingRef = useRef<string | null>(null);
+  const pendingPipRef = useRef<
+    Extract<ParsedPipCommand, { kind: "worker" }> | null
+  >(null);
+  const installedPipSpecsRef = useRef<Set<string>>(new Set());
+  const reloadingRef = useRef(false);
   const runTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const outputBytesRef = useRef(0);
   const [prompt, setPrompt] = useState<string | null>(null);
   const nodesRef = useRef(nodes);
 
   nodesRef.current = nodes;
+  const promptPrefix = formatPromptPrefix(venv);
+  const formatEcho = (cmdText: string): TerminalLine => ({
+    kind: "command",
+    text: promptPrefix ? `${promptPrefix} $ ${cmdText}` : cmdText,
+  });
 
   const push = (line: TerminalLine) => setLines((prev) => [...prev, line]);
 
@@ -123,29 +144,38 @@ export function useTerminal(
     );
     setPointer(history.length + 1);
 
-    const [name, ...args] = text.split(/\s+/);
-    const echo: TerminalLine = { kind: "command", text };
-    const command = commands[name];
+    const echo = formatEcho(text);
+    const action = dispatchTerminalCommand(text, nodes, venv);
 
-    if (!command) {
-      setLines((prev) => [
-        ...prev,
-        echo,
-        { kind: "stderr", text: `${name}: command not found` },
-      ]);
-      return;
+    switch (action.type) {
+      case "clear":
+        setLines([]);
+        return;
+
+      case "venv":
+        setVenv(action.nextState);
+        setLines((prev) => [...prev, echo, ...action.lines]);
+        return;
+
+      case "touch":
+        setLines((prev) => [...prev, echo, ...action.lines]);
+        applyChanges([{ path: action.path, content: "" }]);
+        return;
+
+      case "run":
+        setLines((prev) => [...prev, echo]);
+        runCode(action.path);
+        return;
+
+      case "pip":
+        setLines((prev) => [...prev, echo]);
+        runPip(action.command);
+        return;
+
+      case "lines":
+        setLines((prev) => [...prev, echo, ...action.lines]);
+        return;
     }
-
-    const result = command(args, nodes);
-    if (result.clear) return setLines([]);
-
-    if (result.run) {
-      setLines((prev) => [...prev, echo]);
-      runCode(result.run.path);
-      return;
-    }
-
-    setLines((prev) => [...prev, echo, ...(result.lines ?? [])]);
   };
 
   const navigate = (direction: "up" | "down") => {
@@ -164,7 +194,23 @@ export function useTerminal(
       switch (event.type) {
         case "ready":
           setReady(true);
-          if (pendingRef.current !== null) {
+          if (reloadingRef.current) {
+            reloadingRef.current = false;
+            push({ kind: "system", text: "Python runtime reloaded" });
+          }
+          if (
+            installedPipSpecsRef.current.size > 0 &&
+            pendingPipRef.current?.request.action !== "install"
+          ) {
+            engineRef.current?.pip({
+              action: "install",
+              packages: [...installedPipSpecsRef.current],
+            });
+          }
+          if (pendingPipRef.current !== null) {
+            armRunTimer(60_000);
+            engineRef.current?.pip(pendingPipRef.current.request);
+          } else if (pendingRef.current !== null) {
             beginExecution();
             engineRef.current?.run(
               collectFiles(nodesRef.current),
@@ -196,9 +242,63 @@ export function useTerminal(
           clearRunTimer();
           setPrompt(event.prompt);
           break;
+        case "pip-done": {
+          clearRunTimer();
+          const activePip = pendingPipRef.current;
+          pendingPipRef.current = null;
+          setIsRunning(false);
+
+          // Ignore silent background restores after worker restart
+          if (!activePip) break;
+
+          if (
+            event.action === "install" &&
+            activePip.request.action === "install"
+          ) {
+            for (const spec of activePip.request.packages) {
+              installedPipSpecsRef.current.add(spec);
+            }
+            if (event.message) push({ kind: "stdout", text: event.message });
+          } else if (
+            event.action === "uninstall" &&
+            activePip.request.action === "uninstall"
+          ) {
+            const removed = new Set(
+              activePip.request.packages.map((p) => p.toLowerCase()),
+            );
+            for (const spec of [...installedPipSpecsRef.current]) {
+              const base = spec.split(/[<>=!~]/)[0].trim().toLowerCase();
+              if (removed.has(base)) installedPipSpecsRef.current.delete(spec);
+            }
+            if (event.message) push({ kind: "stdout", text: event.message });
+          } else if (event.action === "list") {
+            if (activePip.format === "freeze") {
+              const freezeLines = formatPipFreeze(event.packages);
+              if (activePip.redirectPath) {
+                const content = freezeLines.length
+                  ? `${freezeLines.join("\n")}\n`
+                  : "";
+                applyChanges([{ path: activePip.redirectPath, content }]);
+              } else if (freezeLines.length > 0) {
+                setLines((prev) => [
+                  ...prev,
+                  ...freezeLines.map((t) => ({
+                    kind: "stdout" as const,
+                    text: t,
+                  })),
+                ]);
+              }
+            } else {
+              setLines((prev) => [...prev, ...formatPipTable(event.packages)]);
+            }
+          }
+          break;
+        }
         case "error":
           clearRunTimer();
+          reloadingRef.current = false;
           pendingRef.current = null;
+          pendingPipRef.current = null;
           applyChanges(
             event.changes,
             event.deleted,
@@ -231,6 +331,7 @@ export function useTerminal(
     clearRunTimer();
     engineRef.current?.stop();
     pendingRef.current = null;
+    pendingPipRef.current = null;
     outputBytesRef.current = 0;
     setPrompt(null);
     setIsRunning(false);
@@ -263,11 +364,26 @@ export function useTerminal(
     }
   };
 
+  const runPip = (
+    command: Extract<ParsedPipCommand, { kind: "worker" }>,
+  ) => {
+    if (isRunning)
+      return push({ kind: "stderr", text: "A program is already running." });
+    setIsRunning(true);
+    pendingPipRef.current = command;
+    if (ready) {
+      armRunTimer(60_000);
+      engineRef.current?.pip(command.request);
+    } else {
+      push({ kind: "system", text: "Loading Python runtime..." });
+    }
+  };
+
   const runFile = (path: string | null) => {
     if (!path) return push({ kind: "stderr", text: "No file open to run." });
     if (!path.endsWith(".py"))
       return push({ kind: "stderr", text: `Only .py files can run: ${path}` });
-    push({ kind: "command", text: `python ${path}` });
+    push(formatEcho(`python ${path}`));
     runCode(path);
   };
 
@@ -275,13 +391,28 @@ export function useTerminal(
     terminateExecution("Process terminated");
   };
 
+  const reload = () => {
+    clearRunTimer();
+    engineRef.current?.stop();
+    pendingRef.current = null;
+    pendingPipRef.current = null;
+    installedPipSpecsRef.current.clear();
+    outputBytesRef.current = 0;
+    setPrompt(null);
+    setIsRunning(false);
+    setVenv(INITIAL_VENV_STATE);
+    reloadingRef.current = true;
+    push({ kind: "system", text: "Reloading Python runtime..." });
+    startEngine();
+  };
+
   const complete = () => {
     if (prompt !== null) return; // Python is asking for input, no completion
-    const result = completeInput(input, nodes);
+    const result = completeInput(input, nodes, venv);
     if (result.options.length) {
       setLines((prev) => [
         ...prev,
-        { kind: "command", text: input },
+        formatEcho(input),
         { kind: "stdout", text: result.options.join("  ") },
       ]);
     }
@@ -301,7 +432,9 @@ export function useTerminal(
     isRunning,
     stop,
     prompt,
+    promptPrefix,
     runFile,
+    reload,
     complete,
     clear,
     appendLines,

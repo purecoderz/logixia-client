@@ -1,6 +1,6 @@
 // components/SmartTerminal/TerminalOutput.tsx
 import { useEffect, useRef } from "react";
-import { COLORS, type TerminalLine } from "./TerminalView";
+import { COLORS, formatCommandLine, type TerminalLine } from "./TerminalView";
 
 export function TerminalOutput({ lines }: { lines: TerminalLine[] }) {
   const box = useRef<HTMLDivElement>(null);
@@ -24,7 +24,7 @@ export function TerminalOutput({ lines }: { lines: TerminalLine[] }) {
           key={i}
           className={`whitespace-pre-wrap break-words ${COLORS[line.kind]}`}
         >
-          {line.kind === "command" ? `$ ${line.text}` : line.text}
+          {line.kind === "command" ? formatCommandLine(line.text) : line.text}
         </div>
       ))}
     </div>

@@ -57,7 +57,7 @@ export const wordsFrom = (value: string) => [
   ...new Set(value.split(/[\s,]+/).filter(Boolean)),
 ];
 export const validStarterFilePath = (value: string) =>
-  /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9][A-Za-z0-9._-]*\.[A-Za-z0-9]+$/.test(
+  /^(?:[A-Za-z0-9_-]+\/)*(?:[A-Za-z0-9][A-Za-z0-9._-]*\.[A-Za-z0-9]+|\.env(?:\.[A-Za-z0-9_-]+)?)$/.test(
     value,
   ) && !value.includes("..");
 

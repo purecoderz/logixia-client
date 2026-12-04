@@ -5,12 +5,28 @@ export interface FsSyncPayload {
   deletedFolders?: string[];
 }
 
+export interface PipPackageInfo {
+  name: string;
+  version: string;
+}
+
+export type PipWorkerRequest =
+  | { action: "install"; packages: string[]; upgrade?: boolean }
+  | { action: "uninstall"; packages: string[] }
+  | { action: "list" };
+
 export type EngineEvent =
   | { type: "ready" }
   | { type: "stdout"; text: string }
   | { type: "stderr"; text: string }
   | { type: "package-loading"; text: string }
   | { type: "package-loaded" }
+  | {
+      type: "pip-done";
+      action: PipWorkerRequest["action"];
+      packages: PipPackageInfo[];
+      message?: string;
+    }
   | ({ type: "done" } & FsSyncPayload)
   | { type: "input-request"; prompt: string }
   | ({ type: "error"; text: string } & FsSyncPayload);
@@ -25,6 +41,7 @@ export function createPythonEngine(onEvent: (event: EngineEvent) => void) {
     );
     return {
       run() {},
+      pip() {},
       stop() {},
       sendInput() {},
     };
@@ -51,6 +68,9 @@ export function createPythonEngine(onEvent: (event: EngineEvent) => void) {
       folders: string[] = [],
     ) {
       worker.postMessage({ type: "run", files, entry, folders });
+    },
+    pip(request: PipWorkerRequest) {
+      worker.postMessage({ type: "pip", ...request });
     },
     stop() {
       worker.terminate();

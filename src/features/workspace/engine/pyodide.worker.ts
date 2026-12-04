@@ -1,8 +1,35 @@
 import { loadPyodide, type PyodideInterface } from "pyodide";
+import { detectPypiPackages } from "./packageRegistry";
 
 let pyodide: PyodideInterface;
 let flag: Int32Array;
 let data: Uint8Array;
+let micropipReady = false;
+const installedPypiPackages = new Set<string>();
+
+async function ensureMicropip() {
+  if (!micropipReady) {
+    await pyodide.loadPackage("micropip");
+    micropipReady = true;
+  }
+  return pyodide.pyimport("micropip");
+}
+
+function listInstalledPackages(): { name: string; version: string }[] {
+  const raw = pyodide.runPython(`
+import micropip
+sorted(
+    [{"name": p.name, "version": p.version} for p in micropip.list().values()],
+    key=lambda item: item["name"].lower(),
+)
+`);
+  const list = raw.toJs({ dict_converter: Object.fromEntries }) as {
+    name: string;
+    version: string;
+  }[];
+  raw.destroy?.();
+  return list;
+}
 
 async function init() {
   try {
@@ -27,7 +54,9 @@ async function init() {
     });
 
     pyodide.runPython(`
-import builtins, sys
+import builtins, os, sys
+
+_BASE_ENVIRON = dict(os.environ)
 
 def _input(prompt=""):
     sys.stdout.flush()
@@ -45,10 +74,94 @@ builtins.input = _input
   }
 }
 
-self.onmessage = async (e) => {
+let taskQueue: Promise<void> = Promise.resolve();
+
+self.onmessage = (e) => {
   if (e.data.type === "init") {
     flag = new Int32Array(e.data.sab, 0, 1);
     data = new Uint8Array(e.data.sab, 4);
+    return;
+  }
+
+  taskQueue = taskQueue.then(() => handleWorkerTask(e)).catch(() => {});
+};
+
+async function handleWorkerTask(e: MessageEvent) {
+  if (e.data.type === "pip") {
+    try {
+      const { action, packages = [] } = e.data as {
+        action: "install" | "uninstall" | "list";
+        packages?: string[];
+      };
+      const micropip = await ensureMicropip();
+
+      if (action === "install") {
+        self.postMessage({
+          type: "package-loading",
+          text: `Collecting ${packages.join(", ")}...`,
+        });
+        await micropip.install(packages);
+        for (const pkg of packages) {
+          installedPypiPackages.add(pkg.split(/[<>=!~]/)[0].trim().toLowerCase());
+        }
+        micropip.destroy?.();
+        const installed = listInstalledPackages();
+        const summary = packages
+          .map((spec) => {
+            const base = spec.split(/[<>=!~]/)[0].trim().toLowerCase();
+            const match = installed.find(
+              (p) =>
+                p.name.toLowerCase() === base ||
+                p.name.toLowerCase().replace(/_/g, "-") ===
+                  base.replace(/_/g, "-"),
+            );
+            return match ? `${match.name}-${match.version}` : spec;
+          })
+          .join(" ");
+        self.postMessage({
+          type: "pip-done",
+          action: "install",
+          packages: installed,
+          message: `Successfully installed ${summary}`,
+        });
+        return;
+      }
+
+      if (action === "uninstall") {
+        micropip.uninstall(packages);
+        for (const pkg of packages) {
+          installedPypiPackages.delete(pkg.trim().toLowerCase());
+        }
+        micropip.destroy?.();
+        self.postMessage({
+          type: "pip-done",
+          action: "uninstall",
+          packages: listInstalledPackages(),
+          message: `Successfully uninstalled ${packages.join(" ")}`,
+        });
+        return;
+      }
+
+      micropip.destroy?.();
+      self.postMessage({
+        type: "pip-done",
+        action: "list",
+        packages: listInstalledPackages(),
+      });
+    } catch (pipErr) {
+      const raw = pipErr instanceof Error ? pipErr.message : String(pipErr);
+      const lastLine =
+        raw
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .pop() ?? raw;
+      self.postMessage({
+        type: "error",
+        text: `ERROR: ${lastLine}`,
+      });
+    }
+    return;
   }
 
   if (e.data.type === "run") {
@@ -69,9 +182,11 @@ self.onmessage = async (e) => {
       pyodide.FS.mkdirTree(root);
       removeTree(root);
 
-      // forget modules imported from the old tree
+      // forget modules imported from the old tree and reset os.environ so .env changes apply cleanly
       pyodide.runPython(`
-import sys, importlib
+import sys, os, importlib
+os.environ.clear()
+os.environ.update(_BASE_ENVIRON)
 for _name, _mod in list(sys.modules.items()):
     _f = getattr(_mod, "__file__", None)
     if _f and _f.startswith("/project"):
@@ -109,6 +224,23 @@ importlib.invalidate_caches()
               /* Suppress noisy internal warnings */
             },
           });
+
+          const missingPypi = detectPypiPackages(pythonSources).filter(
+            (pkg) => !installedPypiPackages.has(pkg.toLowerCase()),
+          );
+          if (missingPypi.length > 0) {
+            loadingAnnounced = true;
+            self.postMessage({
+              type: "package-loading",
+              text: `Loading ${missingPypi.join(", ")}...`,
+            });
+            const micropip = await ensureMicropip();
+            await micropip.install(missingPypi);
+            micropip.destroy?.();
+            for (const pkg of missingPypi) {
+              installedPypiPackages.add(pkg.toLowerCase());
+            }
+          }
         } catch (pkgErr) {
           self.postMessage({
             type: "error",
@@ -259,6 +391,6 @@ _failure
       }
     }
   }
-};
+}
 
 init();

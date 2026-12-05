@@ -123,7 +123,6 @@ Cross-Origin-Embedder-Policy: credentialless
 
 ```text
 logixia-client/
-├── docs/                           # Internal API & feature specifications
 ├── public/                         # Static assets
 ├── src/
 │   ├── components/
@@ -155,17 +154,6 @@ logixia-client/
 ├── vercel.json                     # SPA rewrites & COOP/COEP headers
 └── vite.config.ts                  # Vite, Tailwind v4, COOP/COEP & chunk splitting config
 ```
-
----
-
-## Architecture & API Documentation
-
-Detailed feature and backend contract notes live in [`docs/`](./docs):
-
-- **Auth & Settings:** `auth-api.md`, `settings-api.md`
-- **Cohorts & Tasks:** `cohort-membership-api.md`, `cohort-tasks-api.md`, `task-authoring-api.md`, `assignment-drafts-api.md`
-- **Live Classroom:** `cohort-sessions-api.md`, `live-attendance.md`, `live-pointers.md`
-- **AI & UI Systems:** `instructor-assistant-api.md`, `ai-task-generation-prompts.md`, `theme-system.md`, `navigation-transitions.md`
 
 ---
 
